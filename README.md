@@ -2,7 +2,7 @@
 
 > **Fork of [jqssun/android-airplay-server](https://github.com/jqssun/android-airplay-server), under the [GPL-3.0](LICENSE).**
 > The receiver, its Android app and its patches to [UxPlay](https://github.com/FDH2/UxPlay) are the work of jqssun and the upstream contributors.
-> This fork only changes how the app is built for one device. The fork notes come first; the [upstream README](#airplay-receiver-for-android) follows, unchanged.
+> This fork only changes how the app is built and fixes what blocked it on two home devices. The fork notes come first; the [upstream README](#airplay-receiver-for-android) follows, unchanged.
 
 ## What it is and why
 
@@ -14,6 +14,9 @@ The other options were buying an Apple TV, or a closed-source receiver app; see 
 | Change | Where | Why |
 |---|---|---|
 | Native code built for `arm64-v8a` and `armeabi-v7a` only, no `x86_64` | `allAbis` in `app/build.gradle.kts` | The Chromecast with Google TV runs a 32-bit ARM userspace; `x86_64` only serves emulators and lengthens every build. |
+| Longer wait for the video decoder until its first decoded frame | `VideoRenderer.kt` | On a Xiaomi TV box (MiTV-AFMU0) the H.265 decoder took about 0.9 s to output its first frame. The app dropped frames meanwhile, and the picture stayed frozen until the next connection. |
+| Warning when an mDNS service is not registered after 10 s | `NsdServiceManager.kt` | Android 14 reports nothing when the name is already used on the device: the receiver just stayed invisible. |
+| Manual and pull request build of the debug APK | `.github/workflows/debug-apk.yml` | Checks that the app compiles, and gives an APK without a local Android SDK. |
 
 Everything else is upstream's: code, resources, app name and application ID (`io.github.jqssun.airplay`).
 
@@ -51,7 +54,7 @@ export JAVA_HOME="$(brew --prefix openjdk@21)"   # macOS
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`.github/workflows/apk.yml` is upstream's release workflow. It runs on `release/**` branches, `v*` tags or by hand, and needs two secrets this repo does not define: `STORE` (the signing keystore) and `LOCAL` (a `local.properties` with the signing settings). Builds for this fork are local debug builds.
+`.github/workflows/apk.yml` is upstream's release workflow. It runs on `release/**` branches, `v*` tags or by hand, and needs two secrets this repo does not define: `STORE` (the signing keystore) and `LOCAL` (a `local.properties` with the signing settings). Builds for this fork are debug builds: local, or `.github/workflows/debug-apk.yml` (pull requests that touch the app, or by hand), whose run keeps the APK for 14 days. Each run signs with a new debug key: uninstall the installed app first, then apply the settings again (see [Install](#install)).
 
 ### UxPlay and its patches
 
@@ -77,9 +80,21 @@ adb -s <device-ip>:<port> shell am broadcast -n io.github.jqssun.airplay/.Settin
   -a io.github.jqssun.airplay.SET_SETTING --es key server_name --es value "<receiver name>"
 ```
 
+The name must differ from the device's own name (the one in Google Home): Android refuses two services with the same name on one device, and the receiver would not be listed.
+
+Let the app open by itself when a sender connects. Android blocks this by default, and the app then has to be opened by hand each time:
+
+```sh
+adb -s <device-ip>:<port> shell appops set io.github.jqssun.airplay SYSTEM_ALERT_WINDOW allow
+```
+
+Uninstalling the app loses its name, its settings and this permission.
+
 ## Operations and troubleshooting
 
-- **Receiver not listed on the iPhone or Mac.** Sender and Chromecast must be on the same subnet, without client isolation (guest Wi-Fi often blocks mDNS). Open the app once if the service did not start, and check that `boot_auto_start` is `true` with the `LIST_SETTINGS` broadcast.
+- **The picture is frozen.** Look for `dropping frame` in the logs: a dropped frame can freeze the picture until the next connection. H.264 is lighter to decode: same `SET_SETTING` broadcast, `--es key h265 --es value off` (default `auto`).
+
+- **Receiver not listed on the iPhone or Mac.** Check that its name differs from the device's own name (`still not registered` in the logs). Sender and Chromecast must be on the same subnet, without client isolation (guest Wi-Fi often blocks mDNS). Open the app once if the service did not start, and check that `boot_auto_start` is `true` with the `LIST_SETTINGS` broadcast.
 - **`adb connect` refused.** The port changed: run `adb mdns services` again. With several devices connected, pass `-s <device-ip>:<port>` to every command.
 - **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`.** The installed app was signed with another key, for example the upstream Google Play or F-Droid build, which uses the same application ID. Uninstall it first (its settings are lost) or build on the machine that signed it.
 - **Logs.** In the app (Logs screen), or `adb -s <device> logcat --pid=$(adb -s <device> shell pidof io.github.jqssun.airplay)`.
@@ -100,8 +115,8 @@ The TV remote control and the HDMI-CEC wake-up of the TV are handled outside thi
 
 - **A receiver app on the Chromecast, not an Apple TV.** The Chromecast was already plugged into the TV; buying an Apple TV for AirPlay alone was not worth it.
 - **This upstream, not a closed-source receiver.** Commercial apps such as AirScreen do the same job, but they are network-facing services whose code cannot be read or rebuilt. jqssun/android-airplay-server is GPL-3, supports AirPlay 2 mirroring, audio and HLS video, supports Android TV remote navigation, and is actively maintained.
-- **Built from source, not installed from Google Play or F-Droid.** The code that runs on the device is the code in this repo, and it can be customised later (app name, headless start, latency) without waiting for upstream. Until then nothing is customised: see the next point.
-- **Minimal divergence from upstream.** No code change, and the application ID and app name are kept, so merging `upstream/main` can only conflict on the `allAbis` line. Renaming the app would touch many files and make every merge conflict. Cost: this build cannot be installed next to the upstream one.
+- **Built from source, not installed from Google Play or F-Droid.** The code that runs on the device is the code in this repo, and it can be customised later (app name, headless start, latency) without waiting for upstream. Until then only small fixes are made: see the next point.
+- **Minimal divergence from upstream.** Only the small changes listed in [What differs from upstream](#what-differs-from-upstream), and the application ID and app name are kept, so merging `upstream/main` can only conflict on those lines. Renaming the app would touch many files and make every merge conflict. Cost: this build cannot be installed next to the upstream one.
 - **ARM only.** The target device runs a 32-bit ARM userspace (`armeabi-v7a`). `arm64-v8a` stays so the same APK also runs on 64-bit ARM devices. `x86_64` is dropped: it only serves emulators, and each ABI rebuilds FFmpeg and OpenSSL from source.
 - **UxPlay changes as patches on the official repository, not as a fork.** Upstream works this way, the changes stay readable in this repository, and moving to a newer UxPlay is a submodule bump plus a patch refresh. A fork carrying the same patches was tried (30/10/2026) and dropped: it duplicated the patches and broke the patch step.
 - **Upstream release workflow left as is.** Release signing and store publishing do not apply to a single home device, and editing the workflow would only add merge conflicts.

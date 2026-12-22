@@ -21,7 +21,7 @@ class VideoRenderer(ctx: Context) {
     private var currentH265 = false
     private var videoWidth = 0
     private var videoHeight = 0
-    private var firstFrameQueued = false
+    private var firstFrameDecoded = false
 
     // stats
     @Volatile var fps = 0; private set
@@ -148,7 +148,8 @@ class VideoRenderer(ctx: Context) {
     private fun _feedToCodec(data: ByteArray, ntpTimeNs: Long) {
         val c = codec ?: return
         // dropping a frame desyncs decoder until the next keyframe, but source would only send one on (re)connect
-        val retries = if (firstFrameQueued) FEED_RETRIES else FIRST_FEED_RETRIES
+        // a decoder can take about 1s to output its first frame, with its few input buffers full meanwhile (Amlogic HEVC)
+        val retries = if (firstFrameDecoded) FEED_RETRIES else WARMUP_FEED_RETRIES
         repeat(retries) {
             val idx = c.dequeueInputBuffer(FEED_WAIT_US)
             if (idx >= 0) {
@@ -156,7 +157,6 @@ class VideoRenderer(ctx: Context) {
                 buf.clear()
                 buf.put(data)
                 c.queueInputBuffer(idx, 0, data.size, ntpTimeNs / 1000, 0)
-                firstFrameQueued = true
                 return
             }
             drainOutput()
@@ -193,7 +193,7 @@ class VideoRenderer(ctx: Context) {
         val mime = if (h265) DecoderSelector.HEVC else DecoderSelector.AVC
         val info = (if (h265) hevcDecoder else avcDecoder) ?: error("no decoder selected for $mime")
 
-        firstFrameQueued = false
+        firstFrameDecoded = false
         try {
             _startWithLadder(info, mime, s, h265)
         } catch (e: Exception) {
@@ -271,6 +271,7 @@ class VideoRenderer(ctx: Context) {
         while (true) {
             val idx = c.dequeueOutputBuffer(info, 0)
             if (idx < 0) break
+            firstFrameDecoded = true
             _recordOutputFrameTime()
             if (scheduledOutputBufferRelease) {
                 // schedule frame at VSYNC matching its NTP presentation time
@@ -323,6 +324,6 @@ class VideoRenderer(ctx: Context) {
         private const val BENCH_TAG = "BENCHMARK"
         private const val FEED_WAIT_US = 20_000L
         private const val FEED_RETRIES = 10
-        private const val FIRST_FEED_RETRIES = 50
+        private const val WARMUP_FEED_RETRIES = 50
     }
 }
