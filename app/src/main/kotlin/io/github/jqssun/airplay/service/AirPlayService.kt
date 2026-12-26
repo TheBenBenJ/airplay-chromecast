@@ -348,12 +348,24 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_START_SERVER) {
-            promoteToForeground()
+        // a null intent is the system bringing the service back after killing it (low memory)
+        if (intent == null || intent.action == ACTION_START_SERVER) {
+            try {
+                promoteToForeground()
+            } catch (e: IllegalStateException) {
+                // Android 12+ refuses it from the background without the "display over other apps" permission
+                Log.w(TAG, "foreground start refused", e)
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
             _startServer(ensureServiceStarted = false)
-            if (_serverState.value != ServerState.RUNNING) stopSelf(startId)
+            if (_serverState.value != ServerState.RUNNING) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
         }
-        return START_NOT_STICKY
+        // on a TV box with little memory the server would otherwise stay gone until the app is opened by hand
+        return START_STICKY
     }
 
     fun startServer() {
