@@ -35,7 +35,7 @@ Chromecast with Google TV, app running as a foreground service
     TV
 ```
 
-With the upstream defaults (`auto_start`, `boot_auto_start`), the receiver starts with the app and again after each reboot of the Chromecast, so nobody has to open the app first.
+With the upstream defaults (`auto_start`, `boot_auto_start`), the receiver starts with the app and again after each reboot of the Chromecast, so nobody has to open the app first. Android also brings it back by itself after killing it for lack of memory (from Android 12, this needs the "display over other apps" permission).
 
 ## Requirements
 
