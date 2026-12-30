@@ -16,6 +16,7 @@ The other options were buying an Apple TV, or a closed-source receiver app; see 
 | Native code built for `arm64-v8a` and `armeabi-v7a` only, no `x86_64` | `allAbis` in `app/build.gradle.kts` | The Chromecast with Google TV runs a 32-bit ARM userspace; `x86_64` only serves emulators and lengthens every build. |
 | Longer wait for the video decoder until its first decoded frame | `VideoRenderer.kt` | On a Xiaomi TV box (MiTV-AFMU0) the H.265 decoder took about 0.9 s to output its first frame. The app dropped frames meanwhile, and the picture stayed frozen until the next connection. |
 | Warning when an mDNS service is not registered after 10 s | `NsdServiceManager.kt` | Android 14 reports nothing when the name is already used on the device: the receiver just stayed invisible. |
+| Wireless debugging turned on again after each loss of the Wi-Fi, once allowed over adb | `WirelessDebuggingKeeper.kt` | Android turns it off at every loss of the Wi-Fi and every restart. The computer that looks after the box then lost it until someone turned it on in the settings. |
 | Manual and pull request build of the debug APK | `.github/workflows/debug-apk.yml` | Checks that the app compiles, and gives an APK without a local Android SDK. |
 
 Everything else is upstream's: code, resources, app name and application ID (`io.github.jqssun.airplay`).
@@ -88,7 +89,15 @@ Let the app open by itself when a sender connects. Android blocks this by defaul
 adb -s <device-ip>:<port> shell appops set io.github.jqssun.airplay SYSTEM_ALERT_WINDOW allow
 ```
 
-Uninstalling the app loses its name, its settings and this permission.
+Optional: let the app turn wireless debugging on again by itself. Android turns it off each time the Wi-Fi drops, and at every restart:
+
+```sh
+adb -s <device-ip>:<port> shell pm grant io.github.jqssun.airplay android.permission.WRITE_SECURE_SETTINGS
+```
+
+This works on the networks already allowed for wireless debugging, while the receiver runs. To stop it: the same command with `revoke`.
+
+Uninstalling the app loses its name, its settings and these permissions.
 
 ## Operations and troubleshooting
 
@@ -108,6 +117,7 @@ The TV remote control and the HDMI-CEC wake-up of the TV are handled outside thi
 - Anyone on the local network can find the receiver and cast to it, and with the default `allow_new_conn` a new sender drops the current one. Turn on `require_pin` if the network is shared.
 - The settings receiver is protected by `android.permission.DUMP`: only `adb shell` and the system can change settings, not other installed apps.
 - Wireless debugging gives full control of the device to every paired computer. Pair only your own machines, and turn it off when it is not needed.
+- With `WRITE_SECURE_SETTINGS`, the app can change any secure setting of the device; it only touches `adb_wifi_enabled`. Without the grant, it never does.
 - A debug build is debuggable (`run-as` works over adb). That is acceptable on a home TV device; for anything else, build a release with your own signing key.
 - Never commit `local.properties` or a keystore: both are in `.gitignore`.
 
